@@ -10,3 +10,6 @@ __pycache__/
 .django-deps-release/
 
 .artifacts/
+.env
+.env
+.env.example

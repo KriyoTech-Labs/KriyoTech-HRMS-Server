@@ -15,8 +15,16 @@ The application does not modify the schema during Django web startup.
 `AUTO_APPLY_SCHEMA_CHANGES` is no longer a startup setting.
 
 For a new empty database use `python manage.py init_hrms`.
+That command creates the current schema, so mark it at the matching migration
+head instead of replaying legacy migrations that assume existing tables:
+
+```sh
+python manage.py init_hrms
+python -m alembic -c alembic.ini stamp head
+```
+
 Existing installations use the migration history already associated with their
-database. Review that history before stamping a newly created database.
+database. Review that history before changing or stamping it.
 
 Django's `migrate` and `makemigrations` do not manage the SQLAlchemy HRMS tables.
 Production deployments should run Alembic as a separate release step before

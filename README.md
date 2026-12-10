@@ -43,10 +43,12 @@ Start the API:
 
 ```sh
 python manage.py check
-python manage.py runserver 0.0.0.0:8000
+python manage.py runserver 127.0.0.1:8003
 ```
 
-Set the UI's `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`.
+The UI's default `NEXT_PUBLIC_API_BASE_URL` is `http://127.0.0.1:8003`.
+The default CORS origins include the Next.js development port 3003 and the
+production preview port 3000; add any other UI origin to `FRONTEND_ORIGINS`.
 
 ## Demo data
 
@@ -74,7 +76,7 @@ scripts are excluded by `pytest.ini`.
 ## Production
 
 ```sh
-python -m uvicorn config.asgi:application --host 0.0.0.0 --port 8000
+python -m uvicorn config.asgi:application --host 0.0.0.0 --port 8003
 ```
 
 Set deployment-specific `DJANGO_ALLOWED_HOSTS`, `FRONTEND_ORIGINS`,

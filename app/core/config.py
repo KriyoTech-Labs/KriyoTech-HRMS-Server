@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     algorithm: str = 'HS256'
     access_token_expire_minutes: int = 480
     database_url: str = 'sqlite:///./hrms.db'
-    frontend_origins: str = 'http://localhost:3000,http://127.0.0.1:3000,https://avi-corex-hrms-ui.vercel.app/,https://hrms.greatertechhub.com'
+    frontend_origins: str = 'http://localhost:3003,http://127.0.0.1:3003,http://localhost:3000,http://127.0.0.1:3000,https://avi-corex-hrms-ui.vercel.app,https://hrms.greatertechhub.com'
     razorpay_key_id: str | None = None
     razorpay_key_secret: str | None = None
     razorpay_webhook_secret: str | None = None
@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     stripe_publishable_key: str | None = None
     stripe_webhook_secret: str | None = None
     upload_root: str = 'uploads'
-    public_app_url: str = 'http://localhost:3000'
+    public_app_url: str = 'http://localhost:3003'
     mail_transport: str = 'auto'
     smtp_server: str | None = None
     smtp_port: int = 587

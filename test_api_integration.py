@@ -78,7 +78,7 @@ finally:
     db.close()
 
 # API Testing
-BASE_URL = 'http://localhost:8000'
+BASE_URL = 'http://localhost:8003'
 
 print('\n' + '='*60)
 print('🚀 API INTEGRATION TESTS')
