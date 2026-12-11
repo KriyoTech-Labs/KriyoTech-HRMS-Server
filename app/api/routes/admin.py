@@ -21,6 +21,8 @@ from app.schemas.tenancy import (
     PlanCreate,
     PlanUpdate,
     PlanPublic,
+    PlanPricingCreate,
+    PlanPricingPublic,
     TenantFeatureCreate,
     TenantFeaturePublic,
     TenantFeatureBatchCreate,
@@ -31,7 +33,7 @@ from app.schemas.tenancy import (
     SubscriptionCreate,
     SubscriptionPublic,
 )
-from app.db.models import Tenant, Plan, TenantFeature, Subscription, FeaturePackage, FeaturePackageFeature, PlanFeature
+from app.db.models import Tenant, Plan, PlanPricing, TenantFeature, Subscription, FeaturePackage, FeaturePackageFeature, PlanFeature
 from datetime import datetime, date, timedelta
 
 router = Router()
@@ -316,7 +318,14 @@ def assign_user_to_tenant(user_id: str, tenant_id: str, actor: User = Depends(re
 # Plans
 @router.post('/plans', response_model=PlanPublic)
 def create_plan(payload: PlanCreate, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
-    p = Plan(name=payload.name.strip(), price_cents=payload.price_cents, billing_period=payload.billing_period, description=payload.description)
+    p = Plan(
+        name=payload.name.strip(),
+        plan_tier=payload.plan_tier,
+        price_cents=payload.price_cents,
+        billing_period=payload.billing_period,
+        description=payload.description,
+        max_employees=payload.max_employees,
+    )
     db.add(p)
     db.flush()
     for feature_key in payload.feature_keys:
@@ -324,15 +333,47 @@ def create_plan(payload: PlanCreate, actor: User = Depends(require_super_admin),
         if not normalized_key:
             continue
         db.add(PlanFeature(plan_id=p.id, feature_key=normalized_key, is_included=True))
+    for pricing_data in payload.pricing:
+        db.add(PlanPricing(
+            plan_id=p.id,
+            billing_period=pricing_data.billing_period,
+            price_cents=pricing_data.price_cents,
+            discount_percent=pricing_data.discount_percent,
+            offer_label=pricing_data.offer_label,
+            is_active=pricing_data.is_active,
+        ))
     db.commit()
     db.refresh(p)
-    return PlanPublic(id=p.id, name=p.name, price_cents=p.price_cents, billing_period=p.billing_period, description=p.description, is_active=p.is_active)
+    features = [pf.feature_key for pf in db.query(PlanFeature).filter(PlanFeature.plan_id == p.id).all()]
+    pricing = [PlanPricingPublic(
+        id=pr.id, plan_id=pr.plan_id, billing_period=pr.billing_period,
+        price_cents=pr.price_cents, discount_percent=pr.discount_percent,
+        offer_label=pr.offer_label, is_active=pr.is_active,
+        created_at=pr.created_at.isoformat(), updated_at=pr.updated_at.isoformat()
+    ) for pr in db.query(PlanPricing).filter(PlanPricing.plan_id == p.id).all()]
+    return PlanPublic(id=p.id, name=p.name, plan_tier=p.plan_tier, price_cents=p.price_cents,
+                      billing_period=p.billing_period, description=p.description,
+                      max_employees=p.max_employees, is_active=p.is_active,
+                      features=features, pricing=pricing)
 
 
 @router.get('/plans', response_model=list[PlanPublic])
 def list_plans(actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
     rows = db.query(Plan).all()
-    return [PlanPublic(id=r.id, name=r.name, price_cents=r.price_cents, billing_period=r.billing_period, description=r.description, is_active=r.is_active) for r in rows]
+    result = []
+    for r in rows:
+        features = [pf.feature_key for pf in db.query(PlanFeature).filter(PlanFeature.plan_id == r.id).all()]
+        pricing = [PlanPricingPublic(
+            id=pr.id, plan_id=pr.plan_id, billing_period=pr.billing_period,
+            price_cents=pr.price_cents, discount_percent=pr.discount_percent,
+            offer_label=pr.offer_label, is_active=pr.is_active,
+            created_at=pr.created_at.isoformat(), updated_at=pr.updated_at.isoformat()
+        ) for pr in db.query(PlanPricing).filter(PlanPricing.plan_id == r.id).all()]
+        result.append(PlanPublic(id=r.id, name=r.name, plan_tier=r.plan_tier, price_cents=r.price_cents,
+                                 billing_period=r.billing_period, description=r.description,
+                                 max_employees=r.max_employees, is_active=r.is_active,
+                                 features=features, pricing=pricing))
+    return result
 
 
 @router.get('/packages', response_model=list[CustomPackagePublic])
@@ -471,7 +512,17 @@ def get_plan(plan_id: str, actor: User = Depends(require_super_admin), db: Sessi
     p = db.scalar(select(Plan).where(Plan.id == plan_id))
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Plan not found')
-    return PlanPublic(id=p.id, name=p.name, price_cents=p.price_cents, billing_period=p.billing_period, description=p.description, is_active=p.is_active)
+    features = [pf.feature_key for pf in db.query(PlanFeature).filter(PlanFeature.plan_id == p.id).all()]
+    pricing = [PlanPricingPublic(
+        id=pr.id, plan_id=pr.plan_id, billing_period=pr.billing_period,
+        price_cents=pr.price_cents, discount_percent=pr.discount_percent,
+        offer_label=pr.offer_label, is_active=pr.is_active,
+        created_at=pr.created_at.isoformat(), updated_at=pr.updated_at.isoformat()
+    ) for pr in db.query(PlanPricing).filter(PlanPricing.plan_id == p.id).all()]
+    return PlanPublic(id=p.id, name=p.name, plan_tier=p.plan_tier, price_cents=p.price_cents,
+                      billing_period=p.billing_period, description=p.description,
+                      max_employees=p.max_employees, is_active=p.is_active,
+                      features=features, pricing=pricing)
 
 
 @router.patch('/plans/{plan_id}', response_model=PlanPublic)
@@ -481,12 +532,16 @@ def update_plan(plan_id: str, payload: PlanUpdate, actor: User = Depends(require
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Plan not found')
     if payload.name is not None:
         p.name = payload.name.strip()
+    if payload.plan_tier is not None:
+        p.plan_tier = payload.plan_tier
     if payload.price_cents is not None:
         p.price_cents = payload.price_cents
     if payload.billing_period is not None:
         p.billing_period = payload.billing_period
     if payload.description is not None:
         p.description = payload.description
+    if payload.max_employees is not None:
+        p.max_employees = payload.max_employees
     if payload.is_active is not None:
         p.is_active = payload.is_active
     if payload.feature_keys is not None:
@@ -496,9 +551,30 @@ def update_plan(plan_id: str, payload: PlanUpdate, actor: User = Depends(require
             if not normalized_key:
                 continue
             db.add(PlanFeature(plan_id=plan_id, feature_key=normalized_key, is_included=True))
+    if payload.pricing is not None:
+        db.query(PlanPricing).filter(PlanPricing.plan_id == plan_id).delete(synchronize_session=False)
+        for pricing_data in payload.pricing:
+            db.add(PlanPricing(
+                plan_id=plan_id,
+                billing_period=pricing_data.billing_period,
+                price_cents=pricing_data.price_cents,
+                discount_percent=pricing_data.discount_percent,
+                offer_label=pricing_data.offer_label,
+                is_active=pricing_data.is_active,
+            ))
     db.commit()
     db.refresh(p)
-    return PlanPublic(id=p.id, name=p.name, price_cents=p.price_cents, billing_period=p.billing_period, description=p.description, is_active=p.is_active)
+    features = [pf.feature_key for pf in db.query(PlanFeature).filter(PlanFeature.plan_id == p.id).all()]
+    pricing = [PlanPricingPublic(
+        id=pr.id, plan_id=pr.plan_id, billing_period=pr.billing_period,
+        price_cents=pr.price_cents, discount_percent=pr.discount_percent,
+        offer_label=pr.offer_label, is_active=pr.is_active,
+        created_at=pr.created_at.isoformat(), updated_at=pr.updated_at.isoformat()
+    ) for pr in db.query(PlanPricing).filter(PlanPricing.plan_id == p.id).all()]
+    return PlanPublic(id=p.id, name=p.name, plan_tier=p.plan_tier, price_cents=p.price_cents,
+                      billing_period=p.billing_period, description=p.description,
+                      max_employees=p.max_employees, is_active=p.is_active,
+                      features=features, pricing=pricing)
 
 
 @router.delete('/plans/{plan_id}')
@@ -509,6 +585,80 @@ def delete_plan(plan_id: str, actor: User = Depends(require_super_admin), db: Se
     db.delete(p)
     db.commit()
     return {'message': 'Plan deleted'}
+
+
+# Plan Pricing endpoints
+@router.get('/plans/{plan_id}/pricing', response_model=list[PlanPricingPublic])
+def list_plan_pricing(plan_id: str, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
+    plan = db.scalar(select(Plan).where(Plan.id == plan_id))
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Plan not found')
+    rows = db.query(PlanPricing).filter(PlanPricing.plan_id == plan_id).all()
+    return [PlanPricingPublic(
+        id=r.id, plan_id=r.plan_id, billing_period=r.billing_period,
+        price_cents=r.price_cents, discount_percent=r.discount_percent,
+        offer_label=r.offer_label, is_active=r.is_active,
+        created_at=r.created_at.isoformat(), updated_at=r.updated_at.isoformat()
+    ) for r in rows]
+
+
+@router.post('/plans/{plan_id}/pricing', response_model=PlanPricingPublic)
+def create_plan_pricing(plan_id: str, payload: PlanPricingCreate, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
+    plan = db.scalar(select(Plan).where(Plan.id == plan_id))
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Plan not found')
+    pricing = PlanPricing(
+        plan_id=plan_id,
+        billing_period=payload.billing_period,
+        price_cents=payload.price_cents,
+        discount_percent=payload.discount_percent,
+        offer_label=payload.offer_label,
+        is_active=payload.is_active,
+    )
+    db.add(pricing)
+    db.commit()
+    db.refresh(pricing)
+    return PlanPricingPublic(
+        id=pricing.id, plan_id=pricing.plan_id, billing_period=pricing.billing_period,
+        price_cents=pricing.price_cents, discount_percent=pricing.discount_percent,
+        offer_label=pricing.offer_label, is_active=pricing.is_active,
+        created_at=pricing.created_at.isoformat(), updated_at=pricing.updated_at.isoformat()
+    )
+
+
+@router.patch('/plans/{plan_id}/pricing/{pricing_id}', response_model=PlanPricingPublic)
+def update_plan_pricing(plan_id: str, pricing_id: str, payload: PlanPricingUpdate, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
+    pricing = db.scalar(select(PlanPricing).where(PlanPricing.id == pricing_id, PlanPricing.plan_id == plan_id))
+    if not pricing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Pricing not found')
+    if payload.billing_period is not None:
+        pricing.billing_period = payload.billing_period
+    if payload.price_cents is not None:
+        pricing.price_cents = payload.price_cents
+    if payload.discount_percent is not None:
+        pricing.discount_percent = payload.discount_percent
+    if payload.offer_label is not None:
+        pricing.offer_label = payload.offer_label
+    if payload.is_active is not None:
+        pricing.is_active = payload.is_active
+    db.commit()
+    db.refresh(pricing)
+    return PlanPricingPublic(
+        id=pricing.id, plan_id=pricing.plan_id, billing_period=pricing.billing_period,
+        price_cents=pricing.price_cents, discount_percent=pricing.discount_percent,
+        offer_label=pricing.offer_label, is_active=pricing.is_active,
+        created_at=pricing.created_at.isoformat(), updated_at=pricing.updated_at.isoformat()
+    )
+
+
+@router.delete('/plans/{plan_id}/pricing/{pricing_id}')
+def delete_plan_pricing(plan_id: str, pricing_id: str, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
+    pricing = db.scalar(select(PlanPricing).where(PlanPricing.id == pricing_id, PlanPricing.plan_id == plan_id))
+    if not pricing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Pricing not found')
+    db.delete(pricing)
+    db.commit()
+    return {'message': 'Pricing deleted'}
 
 
 def _get_subscription_feature_keys(plan: Plan) -> list[str]:
@@ -571,8 +721,23 @@ def create_tenant_subscription(
     if not plan:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Plan not found')
 
+    # Get billing period from payload or default to monthly
+    billing_period = (payload.billing_period or plan.billing_period or 'monthly').lower()
+    
+    # Get pricing for the selected billing period
+    pricing = db.scalar(select(PlanPricing).where(
+        PlanPricing.plan_id == plan.id,
+        PlanPricing.billing_period == billing_period,
+        PlanPricing.is_active == True
+    ))
+    
+    if pricing:
+        price_cents = pricing.price_cents
+    else:
+        # Fallback to plan's base price
+        price_cents = plan.price_cents
+
     start_date = payload.starts_at or date.today()
-    period = (payload.billing_period or plan.billing_period or 'monthly').lower()
     duration_mapping = {
         'trial': 14,
         'monthly': 30,
@@ -581,7 +746,7 @@ def create_tenant_subscription(
         '9-month': 270,
         'yearly': 365,
     }
-    duration_days = duration_mapping.get(period, 30)
+    duration_days = duration_mapping.get(billing_period, 30)
     if payload.duration_months is not None:
         ends_at = start_date + timedelta(days=payload.duration_months * 30)
     else:
@@ -591,7 +756,7 @@ def create_tenant_subscription(
     razorpay_order_id = None
     razorpay_key = None
     
-    if plan.price_cents > 0 and settings.razorpay_key_id and settings.razorpay_key_secret:
+    if price_cents > 0 and settings.razorpay_key_id and settings.razorpay_key_secret:
         status = 'pending_payment'
 
     subscription = Subscription(
@@ -600,7 +765,7 @@ def create_tenant_subscription(
         starts_at=start_date,
         ends_at=ends_at,
         status=status,
-        price_paid_cents=plan.price_cents,
+        price_paid_cents=price_cents,
     )
     db.add(subscription)
     db.commit()
@@ -610,13 +775,14 @@ def create_tenant_subscription(
         try:
             client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
             order = client.order.create({
-                "amount": plan.price_cents,
+                "amount": price_cents,
                 "currency": "INR",
                 "receipt": str(subscription.id)[:40],
                 "notes": {
                     "subscription_id": str(subscription.id),
                     "tenant_id": str(tenant.id),
                     "plan_id": str(plan.id),
+                    "billing_period": billing_period,
                 }
             })
             razorpay_order_id = order['id']

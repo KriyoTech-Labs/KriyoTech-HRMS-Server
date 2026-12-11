@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from app.core.config import settings
 from app.core.rbac import require_permissions
-from app.db.models import Subscription, Tenant, Plan
+from app.db.models import Subscription, Tenant, Plan, PlanPricing
 from app.db.database import get_db
 from app.http import Router, Depends, HTTPException, Request
 
@@ -16,6 +16,7 @@ router = Router()
 @router.post('/create-order')
 def create_order(payload: dict, user=Depends(require_permissions('manage_settings')), db=Depends(get_db)):
     tenant_id, plan_id = payload.get('tenant_id'), payload.get('plan_id')
+    billing_period = payload.get('billing_period', 'monthly')
     if user.role != 'Super Admin' and tenant_id != user.tenant_id:
         raise HTTPException(403, 'Cannot purchase for another company')
     tenant, plan = db.get(Tenant, tenant_id), db.get(Plan, plan_id)
@@ -23,11 +24,26 @@ def create_order(payload: dict, user=Depends(require_permissions('manage_setting
         raise HTTPException(404, 'Active organization and plan are required')
     if not settings.razorpay_key_id or not settings.razorpay_key_secret or not settings.razorpay_webhook_secret:
         raise HTTPException(503, 'Verified payment processing is not configured')
-    if plan.price_cents <= 0:
+    
+    # Get pricing for the selected billing period
+    pricing = db.scalar(select(PlanPricing).where(
+        PlanPricing.plan_id == plan_id,
+        PlanPricing.billing_period == billing_period,
+        PlanPricing.is_active == True
+    ))
+    
+    if pricing:
+        price_cents = pricing.price_cents
+    else:
+        # Fallback to plan's base price
+        price_cents = plan.price_cents
+    
+    if price_cents <= 0:
         raise HTTPException(400, 'Use platform plan assignment for free plans')
+    
     import razorpay
-    sub = Subscription(id=str(uuid4()), tenant_id=tenant.id, plan_id=plan.id, starts_at=date.today(), status='pending_payment', price_paid_cents=plan.price_cents)
-    order = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret)).order.create({'amount': plan.price_cents, 'currency': 'INR', 'receipt': sub.id, 'notes': {'subscription_id': sub.id, 'tenant_id': tenant.id, 'plan_id': plan.id}})
+    sub = Subscription(id=str(uuid4()), tenant_id=tenant.id, plan_id=plan.id, starts_at=date.today(), status='pending_payment', price_paid_cents=price_cents)
+    order = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret)).order.create({'amount': price_cents, 'currency': 'INR', 'receipt': sub.id, 'notes': {'subscription_id': sub.id, 'tenant_id': tenant.id, 'plan_id': plan.id, 'billing_period': billing_period}})
     sub.external_order_id = order['id']
     db.add(sub); db.commit()
     return {'order': order, 'razorpay_key_id': settings.razorpay_key_id, 'subscription_id': sub.id}
@@ -60,9 +76,27 @@ def verified_webhook(request, db):
     if sub.status not in {'pending', 'pending_payment'}:
         raise HTTPException(409, 'Subscription is not awaiting payment')
     plan = db.get(Plan, sub.plan_id)
+    if not plan:
+        raise HTTPException(404, 'Plan not found')
+    
+    # Get billing period from order notes
+    notes = entity.get('notes', {})
+    billing_period = notes.get('billing_period', plan.billing_period)
+    
     sub.status = 'active'
     sub.starts_at = date.today()
-    sub.ends_at = sub.starts_at + timedelta(days={'trial':14,'monthly':30,'3-month':90,'6-month':180,'9-month':270,'yearly':365}.get(plan.billing_period,30))
+    
+    # Calculate end date based on billing period
+    period_days = {
+        'trial': 14,
+        'monthly': 30,
+        '3-month': 90,
+        '6-month': 180,
+        '9-month': 270,
+        'yearly': 365,
+    }
+    sub.ends_at = sub.starts_at + timedelta(days=period_days.get(billing_period, 30))
+    
     from app.api.routes.admin import _sync_subscription_features
     _sync_subscription_features(sub.tenant_id, plan, db)
     db.commit()

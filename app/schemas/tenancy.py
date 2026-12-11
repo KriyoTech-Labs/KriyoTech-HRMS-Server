@@ -25,30 +25,68 @@ class TenantPublic(BaseModel):
     timezone: str = 'Asia/Kolkata'
 
 
+class PlanPricingCreate(BaseModel):
+    billing_period: str = Field(min_length=1)
+    price_cents: int = 0
+    discount_percent: float = 0.0
+    offer_label: Optional[str] = None
+    is_active: bool = True
+
+
+class PlanPricingUpdate(BaseModel):
+    billing_period: Optional[str] = None
+    price_cents: Optional[int] = None
+    discount_percent: Optional[float] = None
+    offer_label: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class PlanPricingPublic(BaseModel):
+    id: str
+    plan_id: str
+    billing_period: str
+    price_cents: int
+    discount_percent: float
+    offer_label: Optional[str] = None
+    is_active: bool
+    created_at: str
+    updated_at: str
+
+
 class PlanCreate(BaseModel):
     name: str = Field(min_length=1)
+    plan_tier: str = 'standard'
     price_cents: int = 0
     billing_period: str = 'monthly'
     description: Optional[str] = None
+    max_employees: int = 10
     feature_keys: list[str] = []
+    pricing: list[PlanPricingCreate] = []
 
 
 class PlanUpdate(BaseModel):
     name: Optional[str] = None
+    plan_tier: Optional[str] = None
     price_cents: Optional[int] = None
     billing_period: Optional[str] = None
     description: Optional[str] = None
+    max_employees: Optional[int] = None
     is_active: Optional[bool] = None
     feature_keys: Optional[list[str]] = None
+    pricing: Optional[list[PlanPricingCreate]] = None
 
 
 class PlanPublic(BaseModel):
     id: str
     name: str
+    plan_tier: str
     price_cents: int
     billing_period: str
     description: Optional[str] = None
+    max_employees: int
     is_active: bool
+    features: list[str] = []
+    pricing: list[PlanPricingPublic] = []
 
 
 class TenantFeatureCreate(BaseModel):
@@ -100,7 +138,7 @@ class SubscriptionCreate(BaseModel):
     plan_id: str
     starts_at: Optional[date] = None
     duration_months: Optional[int] = None
-    billing_period: Optional[str] = None
+    billing_period: Optional[str] = 'monthly'
     status: Optional[str] = 'active'
 
 

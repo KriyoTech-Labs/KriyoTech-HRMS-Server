@@ -37,7 +37,7 @@ def main():
     for name, schema in sorted(definitions.items()):
         lines.append(f'export type {name} = {ts_type(schema)};')
         lines.append('')
-    destination = Path(__file__).resolve().parents[2] / 'AviCorex-HRMS-UI' / 'types' / 'api.generated.ts'
+    destination = Path(__file__).resolve().parents[2] / 'KriyoTech-HRMS-UI' / 'types' / 'api.generated.ts'
     destination.write_text('\n'.join(lines), encoding='utf-8')
     print(f'Generated {len(definitions)} response types: {destination.name}')
 

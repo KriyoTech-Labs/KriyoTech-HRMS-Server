@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, String, Date, Numeric, select, ForeignKey, Integer, Text, Float
 from sqlalchemy.orm import Mapped, mapped_column, Session, relationship
+from sqlalchemy.orm import Mapped, mapped_column, Session, relationship
 
 from app.core.security import hash_password
 from app.db.database import Base
@@ -124,13 +125,33 @@ class Plan(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    plan_tier: Mapped[str] = mapped_column(String(30), nullable=False, default='standard')  # trail, standard, growth, enterprise
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     billing_period: Mapped[str] = mapped_column(String(20), nullable=False, default='monthly')
     description: Mapped[str] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    max_employees: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     subscriptions: Mapped[list['Subscription']] = relationship('Subscription', back_populates='plan', cascade='all, delete-orphan')
     features: Mapped[list['PlanFeature']] = relationship('PlanFeature', back_populates='plan', cascade='all, delete-orphan')
+    pricing: Mapped[list['PlanPricing']] = relationship('PlanPricing', back_populates='plan', cascade='all, delete-orphan')
+
+
+class PlanPricing(Base):
+    __tablename__ = 'plan_pricing'
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    plan_id: Mapped[str] = mapped_column(String(36), ForeignKey('plans.id'), nullable=False, index=True)
+    billing_period: Mapped[str] = mapped_column(String(20), nullable=False)  # monthly, 3-month, 6-month, yearly
+    price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    discount_percent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    offer_label: Mapped[str | None] = mapped_column(String(100), nullable=True)  # e.g., "Save 20%", "Best Value"
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    plan: Mapped['Plan'] = relationship('Plan', back_populates='pricing', lazy='joined')
+    # tenant_id column exists in DB for SQLAlchemy metadata compatibility but is not used
+    tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True, default=None)
 
 
 class PlanFeature(Base):
@@ -299,19 +320,104 @@ def seed_demo_plans(db: Session) -> None:
     except Exception:
         existing_names = set()
 
-    defaults = [
-        ('Trial', 0, 'trial', '14-day free trial subscription'),
-        ('Monthly', 99900, 'monthly', 'Monthly subscription for 30 days'),
-        ('3-Month', 279900, '3-month', '3 month subscription'),
-        ('6-Month', 529900, '6-month', '6 month subscription'),
-        ('9-Month', 749900, '9-month', '9 month subscription'),
-        ('Yearly', 999900, 'yearly', '12 month subscription'),
+    # Define plan tiers with their base monthly pricing and features
+    plan_tiers = [
+        {
+            'name': 'Trail',
+            'plan_tier': 'trail',
+            'price_cents': 0,
+            'billing_period': 'monthly',
+            'description': 'Free 14-day trial with core HR features',
+            'max_employees': 5,
+            'features': ['employee_module', 'document_module'],
+            'pricing': [
+                {'billing_period': 'monthly', 'price_cents': 0, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': '3-month', 'price_cents': 0, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': '6-month', 'price_cents': 0, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': 'yearly', 'price_cents': 0, 'discount_percent': 0.0, 'offer_label': None},
+            ]
+        },
+        {
+            'name': 'Standard',
+            'plan_tier': 'standard',
+            'price_cents': 299900,  # ₹2,999/month
+            'billing_period': 'monthly',
+            'description': 'Perfect for growing teams with essential HR modules',
+            'max_employees': 50,
+            'features': ['employee_module', 'document_module', 'attendance_module', 'leave_module'],
+            'pricing': [
+                {'billing_period': 'monthly', 'price_cents': 299900, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': '3-month', 'price_cents': 809730, 'discount_percent': 10.0, 'offer_label': 'Save 10%'},
+                {'billing_period': '6-month', 'price_cents': 1529490, 'discount_percent': 15.0, 'offer_label': 'Save 15%'},
+                {'billing_period': 'yearly', 'price_cents': 2879040, 'discount_percent': 20.0, 'offer_label': 'Best Value - Save 20%'},
+            ]
+        },
+        {
+            'name': 'Growth',
+            'plan_tier': 'growth',
+            'price_cents': 599900,  # ₹5,999/month
+            'billing_period': 'monthly',
+            'description': 'Advanced HR suite for scaling businesses',
+            'max_employees': 200,
+            'features': ['employee_module', 'document_module', 'attendance_module', 'leave_module', 'payroll_module', 'performance_module', 'recruitment_module'],
+            'pricing': [
+                {'billing_period': 'monthly', 'price_cents': 599900, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': '3-month', 'price_cents': 1619730, 'discount_percent': 10.0, 'offer_label': 'Save 10%'},
+                {'billing_period': '6-month', 'price_cents': 3059490, 'discount_percent': 15.0, 'offer_label': 'Save 15%'},
+                {'billing_period': 'yearly', 'price_cents': 5759040, 'discount_percent': 20.0, 'offer_label': 'Best Value - Save 20%'},
+            ]
+        },
+        {
+            'name': 'Enterprise',
+            'plan_tier': 'enterprise',
+            'price_cents': 1299900,  # ₹12,999/month
+            'billing_period': 'monthly',
+            'description': 'Complete HR platform with unlimited scale and premium support',
+            'max_employees': 9999,
+            'features': ['employee_module', 'document_module', 'attendance_module', 'leave_module', 'payroll_module', 'performance_module', 'recruitment_module', 'helpdesk_module', 'engagement_module', 'lifecycle_module', 'analytics_module', 'api_access'],
+            'pricing': [
+                {'billing_period': 'monthly', 'price_cents': 1299900, 'discount_percent': 0.0, 'offer_label': None},
+                {'billing_period': '3-month', 'price_cents': 3509730, 'discount_percent': 10.0, 'offer_label': 'Save 10%'},
+                {'billing_period': '6-month', 'price_cents': 6629490, 'discount_percent': 15.0, 'offer_label': 'Save 15%'},
+                {'billing_period': 'yearly', 'price_cents': 12479040, 'discount_percent': 20.0, 'offer_label': 'Best Value - Save 20%'},
+            ]
+        },
     ]
+
     created = False
-    for name, price, period, description in defaults:
-        if name in existing_names:
+    for tier_data in plan_tiers:
+        tier_name = tier_data['name']
+        if tier_name in existing_names:
             continue
-        db.add(Plan(name=name, price_cents=price, billing_period=period, description=description))
+        
+        # Create the plan
+        plan = Plan(
+            name=tier_name,
+            plan_tier=tier_data['plan_tier'],
+            price_cents=tier_data['price_cents'],
+            billing_period=tier_data['billing_period'],
+            description=tier_data['description'],
+            max_employees=tier_data['max_employees'],
+            is_active=True,
+        )
+        db.add(plan)
+        db.flush()
+        
+        # Add plan features
+        for feature_key in tier_data['features']:
+            db.add(PlanFeature(plan_id=plan.id, feature_key=feature_key, is_included=True))
+        
+        # Add plan pricing for each billing period
+        for pricing_data in tier_data['pricing']:
+            db.add(PlanPricing(
+                plan_id=plan.id,
+                billing_period=pricing_data['billing_period'],
+                price_cents=pricing_data['price_cents'],
+                discount_percent=pricing_data['discount_percent'],
+                offer_label=pricing_data['offer_label'],
+                is_active=True,
+            ))
+        
         created = True
 
     if created:
